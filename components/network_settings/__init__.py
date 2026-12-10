@@ -11,7 +11,8 @@ from esphome import automation
 from esphome.components import ethernet, http_request, web_server_base
 from esphome.components.http_request.update import HttpRequestUpdate
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
-from esphome.const import CONF_ID
+from esphome.const import CONF_ID, __version__ as ESPHOME_VERSION
+from esphome.core import Version
 from esphome.types import ConfigType
 
 from .socket_budget import register_shared_http_sockets
@@ -25,6 +26,12 @@ CONF_WIFI = "wifi"
 
 
 DOMAIN = "network_settings"
+
+# ESPHome 2026.11.0 removed EthernetComponent::set_manual_ip(). The static IP is now a
+# compile-time table (ETHERNET_MANUAL_IP) that the ethernet component emits itself, together
+# with USE_ETHERNET_MANUAL_IP, only when ethernet.manual_ip is configured. Before 2026.11.0
+# this component owned addressing at runtime and needed that path compiled in.
+RUNTIME_MANUAL_IP = Version.parse(ESPHOME_VERSION) < Version(2026, 11, 0)
 
 DEPENDENCIES = [CONF_ETHERNET, "web_server", "esp32"]
 AUTO_LOAD = ["json", "socket"]
@@ -49,7 +56,9 @@ CONFIG_SCHEMA = cv.All(
 
 def final_validate(config: ConfigType) -> None:
     full = fv.full_config.get()
-    if "manual_ip" in full[CONF_ETHERNET]:
+    # On 2026.11.0+ addressing can't be changed at runtime, so a static IP has to come from
+    # ethernet.manual_ip at build time; allow it there.
+    if RUNTIME_MANUAL_IP and "manual_ip" in full[CONF_ETHERNET]:
         raise cv.Invalid("network_settings owns Ethernet addressing; remove ethernet.manual_ip")
     if full[CONF_ETHERNET].get("enable_on_boot", True) is False:
         raise cv.Invalid("network_settings requires Ethernet enabled on boot")
@@ -82,7 +91,10 @@ async def to_code(config: ConfigType) -> None:
         )
     # Keep ESPHome's own static-IP path compiled in, even though DHCP is the
     # factory default. The saved static settings are assigned before Ethernet setup.
-    cg.add_define("USE_ETHERNET_MANUAL_IP")
+    # On 2026.11.0+ this define promises an ETHERNET_MANUAL_IP table that only the
+    # ethernet component emits (when manual_ip is set), so forcing it fails to link.
+    if RUNTIME_MANUAL_IP:
+        cg.add_define("USE_ETHERNET_MANUAL_IP")
     page = (Path(__file__).parent / "network_settings.html").read_text()
     validation = (Path(__file__).parent / "network_validation.js").read_text()
     page = page.replace("/* NETWORK_VALIDATION */", validation)
