@@ -1,6 +1,7 @@
 #include "network_settings.h"
 #include "esphome/components/network_settings/request_helpers.h"
 #include "socket_address.h"
+#include "esphome/core/version.h"
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
@@ -100,6 +101,7 @@ void NetworkSettings::setup() {
   // This runs before EthernetComponent::setup(), keeping its own reconnect path
   // consistent with the selected configuration for the entire lifetime of this boot.
   if (this->state_.active.is_static) {
+#if ESPHOME_VERSION_CODE < VERSION_CODE(2026, 11, 0)
     ethernet::ManualIP ip{};
     ip.static_ip = to_address(this->state_.active.ip);
     ip.subnet = to_address(this->state_.active.subnet);
@@ -107,6 +109,15 @@ void NetworkSettings::setup() {
     ip.dns1 = to_address(this->state_.active.dns1);
     ip.dns2 = to_address(this->state_.active.dns2);
     this->ethernet_->set_manual_ip(ip);
+#else
+    // EthernetComponent::set_manual_ip() was removed in ESPHome 2026.11.0; the static IP is
+    // now baked into a compile-time flash table (ETHERNET_MANUAL_IP) and can no longer be
+    // overridden at runtime. The web-UI static IP is therefore not applied here: set a static
+    // address in the ethernet: manual_ip: block at build time, or run DHCP.
+    ESP_LOGW(TAG,
+             "Runtime static IP from the web UI is not applied on ESPHome 2026.11.0+. "
+             "Set a static address in the ethernet: manual_ip: block at build time, or use DHCP.");
+#endif
   }
   this->nonce_ = network_settings::web::make_nonce();
   // Uses the standard web-server authentication middleware when configured.
